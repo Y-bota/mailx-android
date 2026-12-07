@@ -1,0 +1,200 @@
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android]
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The build machine has two cores and little free memory; two rustc jobs and
+  # a capped Gradle heap keep the box responsive and out of the OOM killer.
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx1536m -Dkotlin.daemon.jvm.options=-Xmx512m"
+  RUSTFLAGS: "-C debuginfo=0"
+  NDK_VERSION: 27.0.12077973
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  CMAKE_VERSION: 3.22.1
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94.0"
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-aarch64
+          cache-on-failure: true
+
+      # Shared compilation cache: an unchanged crate is downloaded instead of
+      # compiled again, which is most of the wall clock of a clean runner.
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Enable sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.12
+
+      - name: Put the toolchain on PATH
+        run: |
+          for dir in "$HOME/.bun/bin" "$HOME/.cargo/bin" \
+                     "$ANDROID_HOME/cmdline-tools/latest/bin" \
+                     "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/build-tools/35.0.0"; do
+            echo "$dir" >> "$GITHUB_PATH"
+          done
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build frontend
+        run: bun run frontend:build
+
+      # The ubuntu image ships an Android SDK; setup-android@v3 breaks on newer
+      # cmdline-tools ("Failed to find package 'tools'"), so use it directly.
+      - name: Install Android SDK packages
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}"
+
+      - name: Configure NDK
+        run: |
+          ndk_home="$ANDROID_HOME/ndk/${NDK_VERSION}"
+          toolchain="$ndk_home/toolchains/llvm/prebuilt/linux-x86_64"
+          test -d "$toolchain"
+          echo "$toolchain/bin" >> "$GITHUB_PATH"
+          {
+            echo "NDK_HOME=$ndk_home"
+            echo "ANDROID_NDK_HOME=$ndk_home"
+            echo "ANDROID_NDK_ROOT=$ndk_home"
+            echo "NDK_TOOLCHAIN=$toolchain"
+            echo "CC_aarch64_linux_android=$toolchain/bin/aarch64-linux-android21-clang"
+            echo "CXX_aarch64_linux_android=$toolchain/bin/aarch64-linux-android21-clang++"
+            echo "AR_aarch64_linux_android=$toolchain/bin/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=$toolchain/bin/llvm-ranlib"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/bin/aarch64-linux-android21-clang"
+            echo "CC_aarch64-linux-android=$toolchain/bin/aarch64-linux-android21-clang"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare Tauri project
+        run: bash scripts/android-prepare.sh
+
+      - name: Cargo check for Android
+        run: cargo check --target aarch64-linux-android --lib -p mailx-android
+
+      - name: Locate Tauri CLI
+        run: |
+          cli="$(ls node_modules/@tauri-apps/cli/tauri.js frontend/node_modules/@tauri-apps/cli/tauri.js 2>/dev/null | head -1)"
+          test -n "$cli"
+          echo "TAURI_CLI=$PWD/$cli" >> "$GITHUB_ENV"
+
+      - name: Tauri android init
+        run: node "$TAURI_CLI" android init --ci
+
+      - name: Apply MailX launcher icons
+        run: bash scripts/android-icons.sh
+
+      - name: Wire background sync service
+        run: bash scripts/android-keepalive.sh
+
+      - name: Write local.properties
+        run: |
+          props=src-tauri/gen/android/local.properties
+          touch "$props"
+          grep -q '^sdk.dir=' "$props" || echo "sdk.dir=$ANDROID_HOME" >> "$props"
+          grep -q '^ndk.dir=' "$props" || echo "ndk.dir=$NDK_HOME" >> "$props"
+          cat "$props"
+
+      - name: Configure signing
+        run: |
+          # Signing is optional: without secrets the APK stays unsigned, which is
+          # the safe default for a public repository. A keystore never belongs in
+          # git — anyone holding it could sign an "update" that looks official.
+          props=src-tauri/gen/android/keystore.properties
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/mailx.keystore"
+            cat > "$props" <<EOF
+          storeFile=$RUNNER_TEMP/mailx.keystore
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EOF
+            echo "MAILX_KEYSTORE=$RUNNER_TEMP/mailx.keystore" >> "$GITHUB_ENV"
+            echo "MAILX_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "MAILX_STORE_PASS=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "signing with the keystore supplied through secrets"
+          else
+            rm -f "$props"
+            echo "no signing secret set; the APK stays unsigned"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Maven Central rate-limits shared runner IPs (HTTP 429); retry the
+      # assemble instead of failing the whole run.
+      - name: Tauri android build (release APK, arm64)
+        run: |
+          for attempt in 1 2 3; do
+            if node "$TAURI_CLI" android build --apk --target aarch64; then
+              exit 0
+            fi
+            echo "attempt $attempt failed; retrying in 60s"
+            sleep 60
+          done
+          exit 1
+
+      - name: Sign APK
+        if: env.MAILX_KEYSTORE != ''
+        run: |
+          set -e
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p out
+          for apk in $(find src-tauri/gen -name '*.apk'); do
+            base="$(basename "$apk" .apk)"
+            "$bt/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/$base-aligned.apk"
+            "$bt/apksigner" sign \
+              --ks "$MAILX_KEYSTORE" \
+              --ks-key-alias "$MAILX_KEY_ALIAS" \
+              --ks-pass "pass:$MAILX_STORE_PASS" \
+              --key-pass "pass:$MAILX_STORE_PASS" \
+              --out "out/$base-signed.apk" "$RUNNER_TEMP/$base-aligned.apk"
+            "$bt/apksigner" verify "out/$base-signed.apk"
+            echo "signed: out/$base-signed.apk"
+          done
+
+      - name: Collect APK
+        if: always()
+        run: |
+          mkdir -p out
+          find src-tauri/gen out -name '*.apk' -print -exec cp {} out/ \; || true
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mailx-android-debug
+          path: out/*.apk
+          if-no-files-found: warn
+          retention-days: 14

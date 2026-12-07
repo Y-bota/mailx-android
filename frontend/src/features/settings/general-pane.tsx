@@ -11,6 +11,7 @@ import { errorText } from '@/i18n/errors'
 import { useLifecycle } from '@/features/lifecycle/lifecycle-context'
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsSaveError, SettingsSegmentedControl } from './settings-layout'
 import { useClearDownloadDirectory, usePickDownloadDirectory, useSettings, useUpdateGeneral } from './settings-queries'
+import { androidHost } from '@/lib/host'
 import { AutostartSettings } from './autostart-settings'
 
 export function GeneralPane({ client }: { client: MailxClient }) {
@@ -62,7 +63,7 @@ export function GeneralPane({ client }: { client: MailxClient }) {
         onAction={() => void settings.refetch()} actionDisabled={settings.isFetching} />}
       <SettingsSaveError update={update} fields={['language', 'startupView']} />
     </SettingsGroup>
-    {supports('downloadDirectory') && <SettingsGroup title={t('downloads')}>
+    {supports('downloadDirectory') && !androidHost && <SettingsGroup title={t('downloads')}>
       <SettingsRow
         label={t('downloadDirectory')}
         description={downloadDirectory
@@ -96,8 +97,8 @@ export function GeneralPane({ client }: { client: MailxClient }) {
       {clearDownloadDirectory.isError && <ErrorNotice message={errorText(clearDownloadDirectory.error)} />}
       <SettingsSaveError update={update} fields={['askDownloadLocation']} />
     </SettingsGroup>}
-    {supports('autostart') && <AutostartSettings client={client} />}
-    {snapshot && <SettingsGroup title={t('windowBehavior')}>
+    {supports('autostart') && !androidHost && <AutostartSettings client={client} />}
+    {snapshot && !androidHost && <SettingsGroup title={t('windowBehavior')}>
       <SettingsRow label={t('closeBehavior')} description={t('closeBehaviorHint')} htmlFor="general.closeBehavior">
         <Select value={settings.data?.settings.general.closeBehavior ?? 'ask'} items={closeItems}
           disabled={!settings.data || snapshot.quitting}

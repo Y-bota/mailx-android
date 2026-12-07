@@ -16,6 +16,29 @@
 
 </div>
 
+> [!NOTE]
+> **非官方安卓移植。** 本仓库是 [GuqierMcl/MailX](https://github.com/GuqierMcl/MailX) 的第三方 Android 移植，由社区维护，不代表上游团队。手机上的同步、阅读与通知已可用；手机界面（尤其是 AI 设置面板）与部分桌面专属功能仍在移植中。改了什么、哪些能用、还缺什么见 [PORTING.md](PORTING.md)。
+
+## 下载
+
+签名 APK 在 [Releases](https://github.com/Y-bota/mailx-android-port/releases)：
+
+- `MailX-android-<版本>-arm64.apk` —— Android 9（API 28）以上，**仅 arm64-v8a**
+- 所有版本用同一把密钥签名，新版本可直接覆盖安装
+
+只能侧载：没有上架应用商店。安装前在系统里给下载工具开「安装未知应用」权限，再打开 APK。
+
+### 已知不足
+
+装之前请先看这几条：
+
+- **后台收信不可靠。** 应用离开前台后会被 Android 冻结，新邮件可能延迟甚至收不到，需要把 MailX 切回前台才会同步。前台使用时的收发是正常的。
+- **桌面专属功能没有移植：** 托盘、开机自启、应用内更新、独立写信窗口、任务栏角标。
+- **手机界面还没做完。** 邮件列表和阅读已经是单栏布局，但部分桌面界面（最明显的是 AI 设置面板）仍按宽屏排版。
+- **不支持 OAuth 登录。** Gmail 这类只能用 OAuth 的邮箱需要改用应用专用密码。
+- **邮箱密码存在应用私有目录的 0600 文件里**，没有进 Android Keystore，详见 [SECURITY.md](SECURITY.md)。
+
+
 <img src="docs/assets/screenshots/zh-CN/inbox-light.webp" alt="MailX 主窗口（浅色）" width="860">
 
 <img src="docs/assets/screenshots/zh-CN/inbox-dark.webp" alt="MailX 主窗口（深色）" width="860">

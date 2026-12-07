@@ -16,6 +16,28 @@ English | [简体中文](README.zh-CN.md)
 
 </div>
 
+> [!NOTE]
+> **Unofficial Android port.** This repository is a third-party Android port of [GuqierMcl/MailX](https://github.com/GuqierMcl/MailX), maintained by the community and not endorsed by the upstream team. Mail sync, reading and notifications work on a phone; parts of the mobile UI (notably the AI settings panel) and some desktop-only features are still being ported. See [PORTING.md](PORTING.md) for what changed, what works, and what is missing.
+
+## Download
+
+Signed APKs are attached to [Releases](https://github.com/Y-bota/mailx-android-port/releases):
+
+- `MailX-android-<version>-arm64.apk` — Android 9 (API 28) or newer, **arm64-v8a only**
+- Every build is signed with the same key, so a newer version installs over an older one
+
+Sideload only: there is no Play Store listing. Allow "install unknown apps" for the app you download with, then open the APK.
+
+### Known limitations
+
+Read these before installing — they are the parts that are still rough:
+
+- **Background delivery is unreliable.** Android freezes the app shortly after it leaves the foreground, so new mail can arrive late or not at all until you bring MailX back to the front. Syncing while the app is open works normally.
+- **Desktop-only features are not ported:** tray icon, launch at login, in-app updates, separate composer windows, task-bar badge.
+- **The phone layout is not finished.** Mail list and reading work in a single-pane layout, but parts of the desktop UI (most visibly the AI settings panel) still assume a wide window.
+- **OAuth providers are unavailable.** Gmail and other OAuth-only mailboxes need an app-specific password.
+- **Credentials live in a 0600 file** inside the app's private storage, not in the Android Keystore. See [SECURITY.md](SECURITY.md).
+
 <img src="docs/assets/screenshots/en/inbox-light.webp" alt="MailX main window (light)" width="860">
 
 <img src="docs/assets/screenshots/en/inbox-dark.webp" alt="MailX main window (dark)" width="860">

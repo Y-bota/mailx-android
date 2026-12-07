@@ -134,3 +134,8 @@ Desktop.ini
 # Local secret-scan reports
 gitleaks-*.json
 trufflehog-*.json
+
+# Generated Android host (scripts/android-prepare.sh) and its signing material
+/src-tauri/
+keystore.properties
+*.jks

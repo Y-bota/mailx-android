@@ -249,9 +249,7 @@ pub(crate) async fn templates_add_attachments(
         auth?;
         let core = state.core()?;
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_title("添加附件")
             .pick_files(move |paths| {
                 let _ = reply.send(paths);

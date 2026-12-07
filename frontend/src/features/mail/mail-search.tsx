@@ -6,6 +6,7 @@ import { Cancel01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { isMac } from '@/lib/host'
 import { cn } from '@/lib/utils'
+import { androidHost } from '@/lib/host'
 import { dateSearchLabel, type MailSearchQuery } from './date-search'
 
 type MailSearchProps = {
@@ -53,7 +54,9 @@ export function MailSearch({ value, scope, onOpen, onClear }: MailSearchProps) {
         <HugeiconsIcon icon={Search01Icon} className="size-3.5 shrink-0" />
         {dateLabel && <span className="max-w-[60%] shrink-0 truncate rounded-full bg-muted px-2 text-muted-foreground">{dateLabel}</span>}
         <span className="min-w-0 flex-1 truncate">{active ? value.text : t('mail:searchIn', { scope })}</span>
-        {!active && <kbd className="shrink-0 font-sans text-[0.65rem] text-muted-foreground/70">{SHORTCUT}</kbd>}
+        {!active && !androidHost && (
+          <kbd className="shrink-0 font-sans text-[0.65rem] text-muted-foreground/70">{SHORTCUT}</kbd>
+        )}
       </button>
       {active && <span id={descriptionId} className="sr-only">{[dateLabel, value.text].filter(Boolean).join(' · ')}</span>}
       {active && (

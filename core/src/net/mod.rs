@@ -41,6 +41,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
+#[cfg(not(target_os = "android"))]
 use tokio_native_tls::native_tls;
 use tokio_rustls::TlsConnector;
 
@@ -379,13 +380,32 @@ fn crypto_provider() -> Arc<CryptoProvider> {
 fn platform_verifier() -> Result<Arc<dyn ServerCertVerifier>, NetError> {
     static VERIFIER: OnceLock<Result<Arc<dyn ServerCertVerifier>, &'static str>> = OnceLock::new();
     VERIFIER
-        .get_or_init(|| {
-            rustls_platform_verifier::Verifier::new(crypto_provider())
-                .map(|verifier| Arc::new(verifier) as Arc<dyn ServerCertVerifier>)
-                .map_err(|_| "platform certificate verifier unavailable")
-        })
+        .get_or_init(platform_verifier_impl)
         .clone()
         .map_err(|reason| NetError::Tls(reason.into()))
+}
+
+#[cfg(not(target_os = "android"))]
+fn platform_verifier_impl() -> Result<Arc<dyn ServerCertVerifier>, &'static str> {
+    rustls_platform_verifier::Verifier::new(crypto_provider())
+        .map(|verifier| Arc::new(verifier) as Arc<dyn ServerCertVerifier>)
+        .map_err(|_| "platform certificate verifier unavailable")
+}
+
+/// Android cannot use the platform verifier in this build: the JNI bridge
+/// `rustls-platform-verifier` needs is not bundled into the APK, and the crate
+/// panics ("Expect rustls-platform-verifier to be initialized") inside the sync
+/// worker before any handshake. Verification therefore uses the Mozilla root
+/// store shipped with the app, which covers mail servers with public
+/// certificates but not system or enterprise CAs.
+#[cfg(target_os = "android")]
+fn platform_verifier_impl() -> Result<Arc<dyn ServerCertVerifier>, &'static str> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
+        .build()
+        .map(|verifier| verifier as Arc<dyn ServerCertVerifier>)
+        .map_err(|_| "bundled root certificate verifier unavailable")
 }
 
 /// One configuration per mail handshake, so a refused certificate belongs to
@@ -541,6 +561,7 @@ pub fn install_platform_tls_root_certs(der_certificates: Vec<Vec<u8>>) -> usize 
 
 /// The platform connector. `pinned` skips the library's own verification;
 /// the caller must then compare the peer certificate with the pin itself.
+#[cfg(not(target_os = "android"))]
 fn platform_tls_connector(pinned: bool) -> Result<tokio_native_tls::TlsConnector, NetError> {
     if pinned {
         type Slot = OnceLock<Result<native_tls::TlsConnector, &'static str>>;
@@ -570,6 +591,7 @@ fn platform_tls_connector(pinned: bool) -> Result<tokio_native_tls::TlsConnector
 /// The platform library cannot report which certificate it refused, so an
 /// unpinned failure stays a plain TLS error. With a pin, only the exact
 /// trusted certificate is accepted.
+#[cfg(not(target_os = "android"))]
 async fn platform_handshake(
     stream: BoxedStream,
     host: &str,
@@ -600,6 +622,18 @@ async fn platform_handshake(
         }
     }
     Ok(Box::new(stream))
+}
+
+/// Android has no platform TLS library to fall back to; rustls handles every
+/// connection there, so a server that only spoke to the platform stack reports
+/// a plain TLS failure instead.
+#[cfg(target_os = "android")]
+async fn platform_handshake(
+    _stream: BoxedStream,
+    _host: &str,
+    _pin: Option<CertificatePin>,
+) -> Result<BoxedStream, NetError> {
+    Err(NetError::Tls("platform TLS unavailable".into()))
 }
 
 /// Runs a TLS handshake for `host` over an established stream.

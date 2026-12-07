@@ -4,12 +4,18 @@ use mailx_core::secrets::{SecretStore, SecretStoreError, SecretValue};
 
 /// Only native, durable credential stores are enabled in Cargo.toml. Never use
 /// keyring's mock/default fallback as a production backend.
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+)))]
 compile_error!("MailX needs a native SecretStore adapter on this platform");
 
 /// The credential store the application uses. macOS asks for permission per
 /// keychain item, so there every secret lives in one item (see `secret_vault`);
 /// Windows and Linux have no such per-item prompt and keep one item per secret.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn system_store(service: String) -> Arc<dyn SecretStore> {
     let per_item = SystemSecretStore::new(service);
     // Windows Credential Manager limits one item to about 1280 characters, less
@@ -31,10 +37,12 @@ pub(crate) fn system_store(service: String) -> Arc<dyn SecretStore> {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) struct SystemSecretStore {
     service: String,
 }
 
+#[cfg(not(target_os = "android"))]
 impl SystemSecretStore {
     pub(crate) fn new(service: String) -> Self {
         Self { service }
@@ -45,6 +53,7 @@ impl SystemSecretStore {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl SecretStore for SystemSecretStore {
     fn get(&self, key: &str) -> Result<Option<SecretValue>, SecretStoreError> {
         match self.entry(key)?.get_password() {
@@ -68,6 +77,7 @@ impl SecretStore for SystemSecretStore {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn map_error(error: keyring::Error) -> SecretStoreError {
     // The provider's Display/Debug and BadEncoding payload may contain secrets.
     // Inspect only typed status codes; never forward or log the source error.
@@ -86,6 +96,115 @@ fn map_error(error: keyring::Error) -> SecretStoreError {
         _ => SecretStoreError::Failed,
     }
 }
+
+
+/// Android has no OS keychain reachable without a Java plugin, so the first
+/// port keeps secrets in one 0600 file inside the app's private data directory.
+/// It is protected by Android app sandboxing, not by the Keystore.
+#[cfg(target_os = "android")]
+mod android_store {
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use super::{SecretStore, SecretStoreError, SecretValue};
+
+    static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+    /// Called once during setup, before the state is built.
+    pub(crate) fn configure(data_dir: &std::path::Path) {
+        let _ = DIRECTORY.set(data_dir.to_path_buf());
+    }
+
+    pub(crate) struct FileSecretStore {
+        path: PathBuf,
+        entries: Mutex<BTreeMap<String, String>>,
+    }
+
+    fn path() -> PathBuf {
+        DIRECTORY
+            .get()
+            .cloned()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("secrets.json")
+    }
+
+    impl FileSecretStore {
+        pub(crate) fn open() -> Self {
+            let path = path();
+            let entries = std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
+                .unwrap_or_default();
+            Self {
+                path,
+                entries: Mutex::new(entries),
+            }
+        }
+
+        fn flush(&self, entries: &BTreeMap<String, String>) -> Result<(), SecretStoreError> {
+            let bytes = serde_json::to_vec(entries).map_err(|_| SecretStoreError::Failed)?;
+            if let Some(parent) = self.path.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| SecretStoreError::Unavailable)?;
+            }
+            let temporary = self.path.with_extension("tmp");
+            {
+                let mut file = std::fs::File::create(&temporary)
+                    .map_err(|_| SecretStoreError::Unavailable)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+                }
+                file.write_all(&bytes)
+                    .map_err(|_| SecretStoreError::Failed)?;
+                file.sync_all().map_err(|_| SecretStoreError::Failed)?;
+            }
+            std::fs::rename(&temporary, &self.path).map_err(|_| SecretStoreError::Failed)
+        }
+    }
+
+    impl SecretStore for FileSecretStore {
+        fn get(&self, key: &str) -> Result<Option<SecretValue>, SecretStoreError> {
+            let entries = self
+                .entries
+                .lock()
+                .map_err(|_| SecretStoreError::Failed)?;
+            Ok(entries.get(key).cloned().map(SecretValue::new))
+        }
+
+        fn set(&self, key: &str, value: &SecretValue) -> Result<(), SecretStoreError> {
+            let mut entries = self
+                .entries
+                .lock()
+                .map_err(|_| SecretStoreError::Failed)?;
+            entries.insert(key.to_owned(), value.expose_secret().to_owned());
+            self.flush(&entries)
+        }
+
+        fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
+            let mut entries = self
+                .entries
+                .lock()
+                .map_err(|_| SecretStoreError::Failed)?;
+            if entries.remove(key).is_none() {
+                return Ok(());
+            }
+            self.flush(&entries)
+        }
+    }
+
+    pub(crate) fn system_store(_service: String) -> Arc<dyn SecretStore> {
+        Arc::new(FileSecretStore::open())
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) use android_store::{configure as configure_android_store, system_store};
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn configure_android_store(_data_dir: &std::path::Path) {}
 
 #[cfg(test)]
 mod tests {

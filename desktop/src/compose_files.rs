@@ -269,9 +269,7 @@ pub(crate) async fn attachments_add(
         // The callback form never blocks the event loop; the wait happens on
         // the blocking pool. A dropped sender reads as "cancelled".
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_title("添加附件")
             .pick_files(move |paths| {
                 let _ = reply.send(paths);
@@ -440,9 +438,7 @@ pub(crate) async fn inline_images_add(
         let args = args?.request;
         let core = state.core()?;
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_title("插入图片")
             .add_filter("图片", &["png", "jpg", "jpeg", "gif", "webp"])
             .pick_files(move |paths| {

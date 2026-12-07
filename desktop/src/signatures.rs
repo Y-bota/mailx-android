@@ -238,9 +238,7 @@ pub(crate) async fn signatures_add_image(
         auth?;
         let core = state.core()?;
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_title("插入图片")
             .add_filter("图片", &["png", "jpg", "jpeg", "gif", "webp"])
             .pick_files(move |paths| {

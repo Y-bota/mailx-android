@@ -730,6 +730,20 @@ pub(crate) async fn composer_open(
         };
         Ok((id, args.fresh, scheduled_at))
     });
+    // A phone has one webview: ask the main page to show its inline composer
+    // instead of building a composer window.
+    #[cfg(target_os = "android")]
+    if let Ok((id, fresh, scheduled_at)) = &args {
+        let _ = window.emit(
+            "mailx://open-composer",
+            serde_json::json!({
+                "draftId": id.to_string(),
+                "fresh": *fresh,
+                "scheduledAt": scheduled_at,
+            }),
+        );
+        return Ok(respond(Ok(())));
+    }
     let result = async {
         let (id, fresh, scheduled_at) = args?;
         open_checked_draft(&app, &state, id, fresh, None, scheduled_at.as_deref()).await
@@ -753,6 +767,7 @@ pub(crate) async fn composer_focus(
         let Some(existing) = app.get_webview_window(&composer_label(&id)) else {
             return Ok(false);
         };
+        #[cfg(not(target_os = "android"))]
         let _ = existing.unminimize();
         let _ = existing.show();
         existing
@@ -938,6 +953,7 @@ fn open_composer(
 ) -> tauri::Result<()> {
     let label = composer_label(draft_id);
     if let Some(existing) = app.get_webview_window(&label) {
+        #[cfg(not(target_os = "android"))]
         let _ = existing.unminimize();
         let _ = existing.show();
         return existing.set_focus();

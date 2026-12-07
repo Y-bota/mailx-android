@@ -350,7 +350,15 @@ fn present(
     if let Some(sound) = system_sound {
         builder = builder.sound(sound);
     }
-    builder.show().is_ok()
+    match builder.show() {
+        Ok(()) => true,
+        Err(error) => {
+            // The page only sees a notification that never arrived, so the
+            // reason has to survive somewhere a phone can read it.
+            println!("MailX notification rejected: {error}");
+            false
+        }
+    }
 }
 
 /// What the ordinary Windows toasts of this launch open, by the opaque token
@@ -466,22 +474,24 @@ pub(crate) fn send_result(
 
 /// A sample notification under the current settings, ignoring whether the
 /// window is in front: the user is looking at the settings when asking.
-pub(crate) fn test(app: &AppHandle, settings: &NotificationSettings, locale: SupportedLocale) {
+pub(crate) fn test(app: &AppHandle, settings: &NotificationSettings, locale: SupportedLocale) -> bool {
     let (system_sound, own_sound) = sounds_for(settings.sound);
     let (title, body) = if settings.show_preview {
         ("MailX".to_owned(), locale.test_notification())
     } else {
         ("MailX".to_owned(), locale.new_mail(1))
     };
-    if present(app, title, body, system_sound, None)
+    let shown = present(app, title, body, system_sound, None);
+    if shown
         && let Some(sound) = own_sound
     {
         sounds::play(sound);
     }
+    shown
 }
 
 /// Plays one of MailX's own sounds, for choosing between them.
-pub(crate) fn preview(sound: NotificationSound) {
+pub(crate) fn preview(_app: &AppHandle, sound: NotificationSound) {
     sounds::play(sound);
 }
 

@@ -11,16 +11,28 @@
 //! `.LastResort`, …) are skipped: they cannot be chosen meaningfully and would
 //! only add noise.
 
-use mailx_core::{SupportedLocale, SystemFont};
+use mailx_core::SystemFont;
+#[cfg(not(target_os = "android"))]
+use mailx_core::SupportedLocale;
+#[cfg(not(target_os = "android"))]
 use std::collections::BTreeMap;
+#[cfg(not(target_os = "android"))]
 use std::sync::OnceLock;
 
 /// Every installed family, sorted by the name shown in the picker.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn system_fonts() -> Vec<SystemFont> {
     static FONTS: OnceLock<Vec<SystemFont>> = OnceLock::new();
     FONTS.get_or_init(load).clone()
 }
 
+/// Android ships one CJK-capable family; the picker starts from the default.
+#[cfg(target_os = "android")]
+pub(crate) fn system_fonts() -> Vec<SystemFont> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "android"))]
 fn load() -> Vec<SystemFont> {
     let mut database = fontdb::Database::new();
     database.load_system_fonts();
@@ -33,6 +45,7 @@ fn load() -> Vec<SystemFont> {
 
 /// Turns the font database into one entry per family. Split from [`load`] so the
 /// name selection and filtering can be tested without the machine's own fonts.
+#[cfg(not(target_os = "android"))]
 fn collect(database: &fontdb::Database, prefer_chinese: bool) -> Vec<SystemFont> {
     let mut families: BTreeMap<String, SystemFont> = BTreeMap::new();
     for face in database.faces() {
@@ -67,6 +80,7 @@ fn collect(database: &fontdb::Database, prefer_chinese: bool) -> Vec<SystemFont>
     fonts
 }
 
+#[cfg(not(target_os = "android"))]
 fn is_simplified_chinese(language: fontdb::Language) -> bool {
     matches!(
         language,

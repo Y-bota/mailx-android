@@ -285,9 +285,7 @@ async fn save_ics_with_dialog(
         mailx_core::ActionItemKind::Task => "task.ics",
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .set_parent(window)
+    crate::dialog::file_dialog(&app, &window)
         .set_file_name(default_name)
         .add_filter("iCalendar", &["ics"])
         .save_file(move |picked| {
@@ -327,6 +325,7 @@ pub(crate) async fn mail_copy_action_item_text(
         async {
             let args = args?;
             let text = MailxCore::format_action_item_task_text(&args.input)?;
+            #[cfg(not(target_os = "android"))]
             tokio::task::spawn_blocking(move || -> Result<(), AppError> {
                 let mut clipboard =
                     arboard::Clipboard::new().map_err(|_| AppError::new(ErrorCode::Internal))?;
@@ -336,6 +335,15 @@ pub(crate) async fn mail_copy_action_item_text(
             })
             .await
             .map_err(|_| AppError::new(ErrorCode::Internal))??;
+            #[cfg(target_os = "android")]
+            {
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+                window
+                    .app_handle()
+                    .clipboard()
+                    .write_text(text)
+                    .map_err(|_| AppError::new(ErrorCode::Internal))?;
+            }
             let _ = state
                 .core()?
                 .set_action_item_status(

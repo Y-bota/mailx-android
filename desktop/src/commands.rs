@@ -648,9 +648,7 @@ pub(crate) async fn local_import(
     let result = async {
         let args = args?;
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .add_filter("Mail files", &["eml", "mbox", "mboxrd", "mbx"])
             .pick_files(move |paths| {
                 let _ = reply.send(paths);
@@ -728,9 +726,7 @@ pub(crate) async fn local_export_message(
             Err(error) => return Err(error),
         };
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_file_name(save_dialog_name(&name))
             .set_can_create_directories(true)
             .save_file(move |path| {
@@ -774,9 +770,7 @@ pub(crate) async fn local_export_folder(
             Err(error) => return Err(error),
         };
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_file_name(save_dialog_name(&name))
             .set_can_create_directories(true)
             .save_file(move |path| {
@@ -1420,10 +1414,7 @@ pub(crate) async fn attachments_save(
         // blocking pool. A dropped sender (the dialog could not open) reads as
         // "cancelled".
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let mut dialog = crate::dialog::file_dialog(&app, &window)
             .set_file_name(&name)
             .set_can_create_directories(true);
         if let Some(dir) = usable_dir {
@@ -2311,8 +2302,8 @@ pub(crate) async fn settings_update(
 
 /// Opens the native folder picker and stores the selected default download
 /// folder in settings. Returns `None` when the user cancels the dialog.
-#[tauri::command]
-pub(crate) async fn settings_pick_download_directory(
+#[cfg(not(target_os = "android"))]
+async fn pick_download_directory_impl(
     app: tauri::AppHandle,
     window: WebviewWindow,
     state: State<'_, DesktopState>,
@@ -2335,10 +2326,7 @@ pub(crate) async fn settings_pick_download_directory(
                 .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_dir()))
         });
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let mut dialog = crate::dialog::file_dialog(&app, &window)
             .set_can_create_directories(true);
         if let Some(dir) = initial_dir {
             dialog = dialog.set_directory(dir);
@@ -2379,6 +2367,25 @@ pub(crate) async fn settings_pick_download_directory(
 }
 
 /// Clears the default download folder and restores per-file save prompts.
+/// Android has no folder picker and no user-visible download folder; saved
+/// files go through the system share sheet instead.
+#[tauri::command]
+pub(crate) async fn settings_pick_download_directory(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: State<'_, DesktopState>,
+) -> Result<ApiResult<Option<SettingsSnapshot>>, ()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &window, &state);
+        Ok(respond(Err(AppError::new(ErrorCode::Unsupported))))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        pick_download_directory_impl(app, window, state).await
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn settings_clear_download_directory(
     app: tauri::AppHandle,
@@ -2807,13 +2814,23 @@ pub(crate) async fn notifications_test(
     let args =
         authorize(&window, "notifications_test").and_then(|_| parse::<EmptyArgs>(request.body()));
     Ok(respond(match args {
-        Ok(_) => state.settings(|store| store.get()).await.map(|snapshot| {
-            crate::notifications::test(
-                &app,
-                &snapshot.settings.notifications,
-                snapshot.effective_locale,
-            )
-        }),
+        Ok(_) => match state.settings(|store| store.get()).await {
+            Ok(snapshot) => {
+                let shown = crate::notifications::test(
+                    &app,
+                    &snapshot.settings.notifications,
+                    snapshot.effective_locale,
+                );
+                // The page has no other way to learn that the system refused
+                // the notification: say so instead of looking like a dead button.
+                if shown {
+                    Ok(())
+                } else {
+                    Err(mailx_core::AppError::validation("notifications_test"))
+                }
+            }
+            Err(error) => Err(error),
+        },
         Err(error) => Err(error),
     }))
 }
@@ -2834,7 +2851,7 @@ pub(crate) async fn notifications_preview_sound(
     let args = authorize(&window, "notifications_preview_sound")
         .and_then(|_| parse::<SoundArgs>(request.body()));
     Ok(respond(
-        args.map(|args| crate::notifications::preview(args.sound)),
+        args.map(|args| crate::notifications::preview(window.app_handle(), args.sound)),
     ))
 }
 
