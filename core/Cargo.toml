@@ -65,6 +65,13 @@ whatlang = "0.18.0"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tokio-native-tls = "0.3"
 
+# Android has no platform certificate verifier wired up in this build (the
+# JNI bridge rustls-platform-verifier needs is not bundled into the APK), so
+# certificate verification falls back to the Mozilla root store shipped with
+# the app. See `platform_verifier_impl` in `src/net/mod.rs`.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-roots = "1"
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 

@@ -113,6 +113,12 @@ jobs:
       - name: Tauri android init
         run: node "$TAURI_CLI" android init --ci
 
+      - name: Apply MailX launcher icons
+        run: bash scripts/android-icons.sh
+
+      - name: Wire background sync service
+        run: bash scripts/android-keepalive.sh
+
       - name: Write local.properties
         run: |
           props=src-tauri/gen/android/local.properties
@@ -123,11 +129,20 @@ jobs:
 
       - name: Generate signing key
         run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/mailx.keystore" \
-            -alias mailx -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass mailxmailx -keypass mailxmailx \
-            -dname "CN=MailX Android, O=MailX, C=CN" > /dev/null
+          # A committed development key keeps the signature stable across runs:
+          # a new build then installs over the old one, instead of forcing an
+          # uninstall that wipes the accounts on the phone.
+          if [ -f scripts/android-dev.keystore ]; then
+            cp scripts/android-dev.keystore "$RUNNER_TEMP/mailx.keystore"
+            echo "using scripts/android-dev.keystore"
+          else
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/mailx.keystore" \
+              -alias mailx -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass mailxmailx -keypass mailxmailx \
+              -dname "CN=MailX Android, O=MailX, C=CN" > /dev/null
+            echo "generated a throwaway key"
+          fi
           cat > src-tauri/gen/android/keystore.properties <<EOF
           storeFile=$RUNNER_TEMP/mailx.keystore
           storePassword=mailxmailx

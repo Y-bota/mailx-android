@@ -219,3 +219,15 @@ runner 掉线，任务失败。GitHub 托管的 4 核 / 16G 机器能稳定跑�
 3. 补通知的真机验证（权限弹窗、点击进对应邮件）。
 4. 界面逐页调：导航、列表、阅读、设置。
 5. 换正式 keystore，出一个可长期自用的 release 包。
+
+---
+
+## 9. 2026-12-07 电脑端续做记录
+
+1. **启动失败已修**：`desktop/src/storage_location.rs` 新增 `storage_in(app_data_dir, android)`；Android 把数据目录放到 `<app_data_dir>/files/MailX`，不再取父目录（原来落到共享且不可写的 `/data/user/0`）。出包后在真机确认启动不再报 `StorageUnavailable`。
+2. **同步一直卡在"正在同步邮件"已定位**：logcat 反复出现 `thread 'tokio-rt-worker' panicked at rustls-platform-verifier-0.7.1/src/android.rs:90:10: Expect rustls-platform-verifier to be initialized` —— 平台证书校验器在 Android 上需要先做 JNI 初始化，本包没有做，握手前就 panic。`core/src/net/mod.rs` 的 Android 分支改用随包内置的 Mozilla 根证书（`webpki-roots`）校验。**代价**：不信任系统/企业 CA，也没有吊销检查；自签或企业代理证书的服务器会连不上。
+3. **通知权限**：`desktop/src/lib.rs` 在启动 1.5 秒后请求 `POST_NOTIFICATIONS`。Android 不主动申请就永远拿不到授权，通知会静默丢弃。
+4. **去掉只有电脑才用的设置**：`frontend/src/features/settings/general-pane.tsx` 隐藏下载目录、开机自启动、窗口行为；`settings-dialog.tsx` 隐藏「快捷键」入口；`frontend/src/features/mail/use-mail-shortcuts.ts` 在 Android 不再绑定单键快捷键。
+5. 平台判断统一用 `frontend/src/lib/host.ts` 的 `androidHost`（`isTauri() && /Android/i.test(navigator.userAgent)`）——生成的类型里没有 android，不要仿照 `snapshot.platform`。
+
+仍与桌面端不同（已知差异，本轮未做）：托盘、应用内更新、开机自启、未读角标、系统钥匙串（降级为 `<data_dir>/secrets.json`，0600）、独立撰写窗（改为内嵌层）、系统字体列表、窗口状态保存、MCP 外部接入。

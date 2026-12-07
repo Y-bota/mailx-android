@@ -2605,13 +2605,23 @@ pub(crate) async fn notifications_test(
     let args =
         authorize(&window, "notifications_test").and_then(|_| parse::<EmptyArgs>(request.body()));
     Ok(respond(match args {
-        Ok(_) => state.settings(|store| store.get()).await.map(|snapshot| {
-            crate::notifications::test(
-                &app,
-                &snapshot.settings.notifications,
-                snapshot.effective_locale,
-            )
-        }),
+        Ok(_) => match state.settings(|store| store.get()).await {
+            Ok(snapshot) => {
+                let shown = crate::notifications::test(
+                    &app,
+                    &snapshot.settings.notifications,
+                    snapshot.effective_locale,
+                );
+                // The page has no other way to learn that the system refused
+                // the notification: say so instead of looking like a dead button.
+                if shown {
+                    Ok(())
+                } else {
+                    Err(mailx_core::AppError::validation("notifications_test"))
+                }
+            }
+            Err(error) => Err(error),
+        },
         Err(error) => Err(error),
     }))
 }
@@ -2632,7 +2642,7 @@ pub(crate) async fn notifications_preview_sound(
     let args = authorize(&window, "notifications_preview_sound")
         .and_then(|_| parse::<SoundArgs>(request.body()));
     Ok(respond(
-        args.map(|args| crate::notifications::preview(args.sound)),
+        args.map(|args| crate::notifications::preview(window.app_handle(), args.sound)),
     ))
 }
 

@@ -7,6 +7,12 @@ export const NAV_DEFAULT = 256
 export const NAV_RAIL = 48
 
 /**
+ * How far a touch layout opens it: wide enough for the labels, narrow enough to
+ * leave the mail list its own room on a phone.
+ */
+export const NAV_TOUCH = 152
+
+/**
  * A drag that leaves the sidebar narrower than this folds it to the rail, and
  * one that takes the rail wider opens it again: halfway between the two.
  */
