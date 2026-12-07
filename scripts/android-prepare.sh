@@ -26,4 +26,11 @@ sed -i 's/^members = \(\[.*\)\]$/members = \1, "src-tauri"]/' Cargo.toml
 
 cp desktop/tauri.android.conf.json src-tauri/tauri.conf.json
 
+# The Android Gradle plugin runs `node <app dir>/tauri android android-studio-script`.
+# Point that at the real CLI installed by the package manager.
+cli="$root/node_modules/@tauri-apps/cli/tauri.js"
+[ -f "$cli" ] || cli="$root/frontend/node_modules/@tauri-apps/cli/tauri.js"
+test -f "$cli" || { echo "Tauri CLI not found under node_modules" >&2; exit 1; }
+ln -sf "$cli" src-tauri/tauri
+
 echo "src-tauri prepared from desktop/ with tauri.android.conf.json"
