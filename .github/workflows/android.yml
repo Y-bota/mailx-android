@@ -11,6 +11,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The build machine has two cores and little free memory; two rustc jobs and
+  # a capped Gradle heap keep the box responsive and out of the OOM killer.
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx1536m -Dkotlin.daemon.jvm.options=-Xmx512m"
+  RUSTFLAGS: "-C debuginfo=0"
   NDK_VERSION: 27.0.12077973
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -18,7 +23,7 @@ env:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, android]
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
