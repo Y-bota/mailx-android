@@ -8,6 +8,7 @@ use mailx_core::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_window_state::AppHandleExt;
 
 use crate::commands::{authorize, parse, respond};
@@ -290,6 +291,7 @@ fn destroy_main_for_background(app: &AppHandle) -> Result<(), AppError> {
     if !state.lock().background_available {
         return Err(AppError::validation("backgroundUnavailable"));
     }
+    #[cfg(not(target_os = "android"))]
     let _ = app.save_window_state(window_chrome::WINDOW_STATE_FLAGS);
     let window = app.get_webview_window(MAIN_WINDOW);
     let (prev_main_ready, prev_desktop_ready) = {

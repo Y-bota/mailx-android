@@ -1,0 +1,666 @@
+mod action_items;
+mod assistant;
+mod attachment_save;
+mod body_protocol;
+mod commands;
+mod compose;
+mod compose_assist;
+mod compose_files;
+mod diagnostics;
+mod eventkit;
+mod fonts;
+mod identities;
+mod lifecycle;
+mod locale;
+mod mcp;
+mod mcp_clients;
+mod mcp_sidecar;
+mod secret_split;
+mod secret_store;
+mod secret_vault;
+mod signatures;
+mod state;
+mod storage_location;
+mod templates;
+#[cfg(target_os = "linux")]
+mod tray_support;
+// Only Windows draws its own unread pictures; tests run everywhere.
+#[cfg(any(target_os = "windows", test))]
+mod unread_icons;
+mod verification_codes;
+mod window_access;
+
+// ---- Android host: desktop-only subsystems are replaced by stubs. ----
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/auto_copy.rs"]
+mod auto_copy;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/badge.rs"]
+mod badge;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/app_menu.rs"]
+mod app_menu;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/autostart.rs"]
+mod autostart;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/notifications.rs"]
+mod notifications;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/trackpad.rs"]
+mod trackpad;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/tray.rs"]
+mod tray;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/updater.rs"]
+mod updater;
+#[cfg(target_os = "android")]
+#[path = "platform_mobile/window_chrome.rs"]
+mod window_chrome;
+
+
+use std::sync::Arc;
+use tauri::{Emitter, EventTarget, Manager};
+
+struct DesktopEvents {
+    ui: mailx_core::Events,
+    diagnostics: mailx_core::diagnostics::DiagnosticSink,
+}
+
+impl mailx_core::EventSink for DesktopEvents {
+    fn emit(&self, event: &mailx_core::CoreEvent) {
+        self.ui.emit(event);
+    }
+
+    fn diagnostics(&self) -> Option<mailx_core::diagnostics::DiagnosticSink> {
+        Some(self.diagnostics.clone())
+    }
+}
+
+/// Pushed to the main window whenever an account's sync state changes.
+const SYNC_STATE_EVENT: &str = "mailx://sync-state";
+const BACKFILL_EVENT: &str = "mailx://backfill";
+/// Pushed after a read / starred write-back round, for refreshing markers and
+/// telling the user a star stayed on this device.
+const FLAG_EVENT: &str = "mailx://flags";
+const DELETIONS_EVENT: &str = "mailx://deletions";
+const MOVES_EVENT: &str = "mailx://moves";
+const MAIL_STATE_EVENT: &str = "mailx://mail-state-changed";
+const SNOOZE_DUE_EVENT: &str = "mailx://snooze-due";
+
+/// List previews fetched for rows the main window asked about.
+const PREVIEWS_EVENT: &str = "mailx://email-previews";
+
+/// An account's local sent copies changed; Sent lists refetch.
+const SENT_COPIES_EVENT: &str = "mailx://sent-copies";
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // A copy or undo action reaching a fresh process has nothing to act on;
+    // an open action starts MailX normally.
+    #[cfg(windows)]
+    let notification_launch = {
+        let args = std::env::args().collect::<Vec<_>>();
+        notifications::is_action_launch(&args) && !notifications::is_open_launch(&args)
+    };
+    let builder = tauri::Builder::default()
+        .manage(auto_copy::AutoCopy::default())
+        .manage(verification_codes::VerificationCodes::default())
+        .manage(compose::InlineComposerDraft::default())
+        .manage(signatures::StagedSignaturePreviews::default())
+        .manage(autostart::StartupIntent::default())
+        .manage(autostart::foreground_environment(tauri::Env::default()));
+    // AppKit otherwise activates the app even when its initial window is
+    // hidden and unfocused. A visible/manual launch still focuses explicitly.
+    #[cfg(target_os = "macos")]
+    let builder =
+        builder.activate_ignoring_other_apps(!autostart::is_login_launch(std::env::args()));
+    // Registered first, as the plugin requires. A second launch hands over to the
+    // running instance and exits, so it never reaches the data-directory lock.
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        #[cfg(windows)]
+        if notifications::handle_launch(app, &args) {
+            return;
+        }
+        if !autostart::is_login_launch(args) {
+            window_chrome::focus_main_window(app);
+        }
+    }));
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .append_invoke_initialization_script(include_str!("subframe_guard.js"))
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        );
+    let builder = builder.plugin(window_chrome::window_state_plugin());
+    // Packaged builds only: development keeps the inspector and reload.
+    #[cfg(windows)]
+    let builder = if cfg!(debug_assertions) {
+        builder
+    } else {
+        builder.plugin(window_chrome::browser_defaults_plugin())
+    };
+    let builder = app_menu::register(builder);
+    let app = body_protocol::register(builder)
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            trackpad::macos::install(app.handle());
+            // A second process has already forwarded actions to the live instance.
+            // On a cold start its in-memory copy capability no longer exists.
+            #[cfg(windows)]
+            if notification_launch {
+                app.handle().exit(0);
+                return Ok(());
+            }
+            action_items::cleanup_stale_ics_temp_files(app.handle());
+            let storage = app
+                .path()
+                .app_data_dir()
+                .map_err(|_| mailx_core::AppError::new(mailx_core::ErrorCode::StorageUnavailable))
+                .and_then(|dir| {
+                    storage_location::storage(
+                        &dir,
+                        std::env::var_os(storage_location::DATA_DIR_OVERRIDE).as_deref(),
+                    )
+                });
+            let secret_service = storage
+                .as_ref()
+                .map(|storage| storage.secret_service.clone())
+                .unwrap_or_else(|_| storage_location::SECRET_SERVICE.to_owned());
+            let data_dir = storage.map(|storage| storage.data_dir);
+            #[cfg(target_os = "android")]
+            if let Ok(dir) = &data_dir {
+                secret_store::configure_android_store(dir);
+            }
+            let secrets = secret_store::system_store(secret_service);
+            // Sync and write-back events only hint the UI to refetch or
+            // tell the user something; a lost one is harmless. The events
+            // that can change an inbox's unread count also refresh the app
+            // icon badge (local deletions and their undo have no core event;
+            // their commands refresh it themselves).
+            let handle = app.handle().clone();
+            let settings_handle = app.handle().clone();
+            let notification_accounts = Arc::new(notifications::AccountNotifications::default());
+            notifications::setup(app.handle(), notification_accounts.clone());
+            let events: mailx_core::Events =
+                Arc::new(move |event: &mailx_core::CoreEvent| match event {
+                    mailx_core::CoreEvent::Sync(sync_state) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            SYNC_STATE_EVENT,
+                            sync_state,
+                        );
+                    }
+                    mailx_core::CoreEvent::FlagWriteBack(written) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            FLAG_EVENT,
+                            written,
+                        );
+                    }
+                    mailx_core::CoreEvent::MailStateChanged(change) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            MAIL_STATE_EVENT,
+                            change,
+                        );
+                    }
+                    mailx_core::CoreEvent::Deletions(deleted) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            DELETIONS_EVENT,
+                            deleted,
+                        );
+                    }
+                    mailx_core::CoreEvent::Moves(moved) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            MOVES_EVENT,
+                            moved,
+                        );
+                    }
+                    mailx_core::CoreEvent::Previews(previews) => {
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            PREVIEWS_EVENT,
+                            previews,
+                        );
+                    }
+                    mailx_core::CoreEvent::SentCopies(changed) => {
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            SENT_COPIES_EVENT,
+                            changed,
+                        );
+                    }
+                    mailx_core::CoreEvent::Outbox(change) => {
+                        compose::emit_outbox(&handle, change);
+                        let app = settings_handle.clone();
+                        let outbox_id = change.outbox_id.clone();
+                        notifications::send_result(
+                            &handle,
+                            change.clone(),
+                            notification_accounts.clone(),
+                            move || {
+                                let state = app.try_state::<state::DesktopState>()?;
+                                let (settings, locale) = state.notification_settings()?;
+                                // The subject is read only to show it, and only
+                                // when previews are on.
+                                let subject = settings
+                                    .show_preview
+                                    .then(|| state.core().ok()?.outbox_read(&outbox_id).ok())
+                                    .flatten()
+                                    .map(|item| item.subject);
+                                Some((settings, subject, locale))
+                            },
+                        );
+                    }
+                    mailx_core::CoreEvent::AccountRemoved(removed) => {
+                        badge::refresh(&handle);
+                        notification_accounts.retire(&removed.account_id);
+                        notifications::retire_codes(&handle, &removed.account_id);
+                        notifications::retire_open_targets(&handle, &removed.account_id);
+                        verification_codes::retire(&handle, &removed.account_id);
+                        if let Some(protocol) =
+                            handle.try_state::<std::sync::Arc<body_protocol::BodyProtocol>>()
+                        {
+                            protocol.revoke_account(&removed.account_id);
+                        }
+                        compose::emit_account_removed(&handle, removed);
+                    }
+                    mailx_core::CoreEvent::DraftChanged(change) => {
+                        compose::emit_draft(&handle, change);
+                    }
+                    mailx_core::CoreEvent::NewMail(mail) => {
+                        badge::refresh(&handle);
+                        auto_copy::new_mail(&handle, mail);
+                        tray::new_mail(&handle, mail);
+                        notifications::new_mail(
+                            &handle,
+                            mail.clone(),
+                            notification_accounts.clone(),
+                        );
+                    }
+                    mailx_core::CoreEvent::SnoozeDue(due) => {
+                        badge::refresh(&handle);
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            SNOOZE_DUE_EVENT,
+                            due,
+                        );
+                        notifications::snooze_due(
+                            &handle,
+                            due.clone(),
+                            notification_accounts.clone(),
+                        );
+                    }
+                    // Run state, text, tools and confirmation requests; the
+                    // main window is the only one that can answer them. A
+                    // compose run's events go only to the window that has its
+                    // draft: its composer window, else the main window's
+                    // inline composer.
+                    mailx_core::CoreEvent::Assistant(event) => {
+                        let target = event
+                            .draft_id
+                            .as_deref()
+                            .and_then(window_access::parse_draft_id)
+                            .map(|id| window_access::composer_label(&id))
+                            .filter(|label| handle.get_webview_window(label).is_some())
+                            .unwrap_or_else(|| window_chrome::MAIN_WINDOW.to_owned());
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(target),
+                            assistant::EVENT,
+                            event,
+                        );
+                    }
+                    // Saved conversations changed; the history list refetches.
+                    mailx_core::CoreEvent::AssistantConversationsChanged(changed) => {
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            assistant::CONVERSATIONS_EVENT,
+                            changed,
+                        );
+                    }
+                    mailx_core::CoreEvent::Backfill(tasks) => {
+                        let _ = handle.emit_to(
+                            EventTarget::webview_window(window_chrome::MAIN_WINDOW),
+                            BACKFILL_EVENT,
+                            tasks,
+                        );
+                    }
+                });
+            let events: mailx_core::Events = if let Ok(path) = &data_dir {
+                let diagnostics = diagnostics::Diagnostics::start(path);
+                let sink = diagnostics.sink();
+                sink(mailx_core::diagnostics::DiagnosticEvent::Startup);
+                diagnostics::record_panics(sink.clone());
+                app.manage(diagnostics);
+                Arc::new(DesktopEvents {
+                    ui: events,
+                    diagnostics: sink,
+                })
+            } else {
+                events
+            };
+            let state = state::DesktopState::new(data_dir, secrets, events);
+            app.manage(state.clone());
+            app.manage(compose::Lifecycle::default());
+            app.manage(compose_files::DroppedFiles::default());
+            app.manage(lifecycle::LifecycleState::default());
+            app.manage(tray::TrayState::default());
+            app.manage(updater::UpdaterState::default());
+            app.manage(autostart::AutostartState::new(app.handle()));
+            updater::start_scheduler(app.handle());
+            // Prepare the data directory before exposing business commands;
+            // the task itself runs on Tauri's blocking pool.
+            // Registered before initialization so the ready hook fires; the
+            // single-instance plugin has already let this process live.
+            mcp::setup(app.handle(), &state);
+            auto_copy::setup(app.handle(), &state);
+            badge::setup(app.handle());
+            let tray_app = app.handle().clone();
+            state.add_ready_hook(move || tray::refresh(&tray_app));
+            state.start_initialization();
+            notifications::on_click(app.handle());
+            let login_launch = autostart::is_login_launch(std::env::args());
+            // Android creates its single webview from tauri.conf.json before or
+            // alongside setup; there is no window to build by hand.
+            #[cfg(not(target_os = "android"))]
+            if !login_launch || autostart::user_activated(app.handle()) {
+                window_chrome::create_main_window(app.handle(), true)?;
+            } else {
+                lifecycle::set_login_startup_deferred(app.handle());
+            }
+            #[cfg(target_os = "android")]
+            let _ = login_launch;
+            lifecycle::setup(app.handle());
+            if login_launch {
+                autostart::prepare_startup(app.handle());
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_get_startup_status,
+            commands::app_retry_startup,
+            lifecycle::app_get_lifecycle,
+            lifecycle::app_resolve_close,
+            lifecycle::app_quit,
+            lifecycle::app_cancel_quit,
+            lifecycle::app_confirm_quit,
+            lifecycle::app_confirm_background_release,
+            lifecycle::app_cancel_background_release,
+            lifecycle::app_desktop_ready,
+            autostart::autostart_get,
+            autostart::autostart_set,
+            commands::accounts_list,
+            commands::accounts_get,
+            commands::accounts_create,
+            commands::accounts_remove,
+            commands::accounts_update_connection,
+            commands::accounts_update_profile,
+            commands::accounts_oauth_reauthorize,
+            commands::accounts_oauth_begin,
+            commands::accounts_oauth_finish,
+            commands::accounts_oauth_confirm_mailbox,
+            commands::accounts_oauth_create,
+            commands::accounts_oauth_reauthorize_finish,
+            commands::accounts_oauth_cancel,
+            commands::accounts_verify_connection,
+            commands::accounts_cancel_verification,
+            commands::accounts_verify_draft_connection,
+            commands::accounts_discover_ews_settings,
+            commands::accounts_cancel_draft_verification,
+            commands::accounts_open_provider_help,
+            commands::folders_list,
+            commands::folders_create_local,
+            commands::folders_rename_local,
+            commands::folders_delete_local,
+            commands::local_import,
+            commands::local_import_undo,
+            commands::local_export_message,
+            commands::local_export_folder,
+            commands::emails_list,
+            commands::emails_save_to_local,
+            commands::emails_overview,
+            commands::emails_get,
+            commands::emails_get_conversation,
+            commands::emails_fetch_body,
+            verification_codes::emails_verification_code_status,
+            verification_codes::emails_copy_verification_code,
+            verification_codes::emails_undo_verification_code_delete,
+            commands::emails_request_previews,
+            commands::emails_prepare_body,
+            commands::emails_image_status,
+            commands::emails_retry_images,
+            commands::emails_release_body,
+            commands::emails_body_delivered,
+            commands::emails_body_links,
+            commands::links_request,
+            commands::links_open,
+            commands::links_copy,
+            commands::links_open_context,
+            commands::links_open_external,
+            commands::sync_states,
+            commands::sync_refresh,
+            commands::sync_backfill_tasks,
+            commands::sync_load_older_folder,
+            commands::sync_control_backfill,
+            commands::emails_set_flag,
+            commands::emails_delete,
+            commands::emails_undo_delete,
+            commands::emails_move,
+            commands::emails_undo_move,
+            commands::emails_archive,
+            commands::emails_unarchive,
+            commands::emails_set_flags,
+            commands::emails_mark_scope_read,
+            commands::emails_select,
+            commands::contacts_list_aggregations,
+            commands::contacts_set_aggregation,
+            commands::contacts_suggest,
+            commands::emails_undo_archive,
+            commands::emails_snooze,
+            commands::emails_unsnooze,
+            commands::emails_undo_snooze,
+            commands::emails_acknowledge_snooze,
+            commands::attachments_save,
+            commands::attachments_reveal,
+            commands::avatars_get,
+            commands::image_cache_clear,
+            commands::translation_status,
+            commands::translation_translate,
+            commands::translation_cancel,
+            commands::translation_clear,
+            commands::translation_clear_all,
+            commands::translation_cache_stats,
+            commands::translation_keys,
+            commands::translation_set_key,
+            commands::translation_remove_key,
+            commands::translation_proxy_password,
+            commands::translation_set_proxy_password,
+            commands::translation_remove_proxy_password,
+            commands::translation_test,
+            commands::ai_state,
+            commands::ai_save_connection,
+            commands::ai_remove_connection,
+            commands::ai_set_default_model,
+            commands::ai_set_translation_model,
+            commands::ai_set_route,
+            commands::ai_set_proxy_password,
+            commands::ai_remove_proxy_password,
+            commands::ai_catalog,
+            commands::ai_list_models,
+            commands::ai_test,
+            commands::ai_provider_icon,
+            assistant::assistant_start,
+            assistant::assistant_cancel,
+            assistant::assistant_snapshot,
+            assistant::assistant_respond,
+            assistant::assistant_grant_consent,
+            assistant::assistant_revoke_consent,
+            assistant::assistant_list_conversations,
+            assistant::assistant_get_conversation,
+            assistant::assistant_delete_conversation,
+            assistant::assistant_clear_conversations,
+            assistant::assistant_email_summary,
+            assistant::assistant_clear_email_summaries,
+            action_items::assistant_email_action_items,
+            action_items::mail_get_calendar_items,
+            action_items::mail_list_document_actions,
+            action_items::mail_set_action_item_status,
+            diagnostics::diagnostics_report_ui_failure,
+            action_items::mail_open_action_item_calendar,
+            action_items::mail_save_action_item_ics,
+            action_items::mail_copy_action_item_text,
+            action_items::mail_action_item_capabilities,
+            action_items::mail_add_action_item_native,
+            action_items::mail_open_calendar_privacy_settings,
+            compose_assist::compose_assist_state,
+            compose_assist::compose_assist_grant_consent,
+            compose_assist::compose_assist_start,
+            compose_assist::compose_assist_cancel,
+            compose_assist::compose_assist_snapshot,
+            commands::settings_get,
+            commands::settings_update,
+            commands::settings_list_system_fonts,
+            commands::settings_pick_download_directory,
+            commands::settings_clear_download_directory,
+            commands::notifications_test,
+            commands::notifications_preview_sound,
+            commands::window_get_chrome,
+            commands::window_perform,
+            commands::window_set_theme,
+            app_menu::app_menu_update,
+            app_menu::app_menu_windows,
+            app_menu::app_menu_focus_window,
+            app_menu::app_menu_main_action,
+            compose::drafts_create,
+            compose::drafts_create_from,
+            compose::drafts_list,
+            compose::drafts_get,
+            compose::drafts_prepare_body,
+            compose::drafts_update,
+            compose_files::attachments_add,
+            compose_files::attachments_add_dropped,
+            compose_files::attachments_remove,
+            compose_files::attachments_policy,
+            compose_files::inline_images_add,
+            compose_files::inline_images_add_bytes,
+            compose_files::inline_image_preview,
+            identities::identities_list,
+            identities::identities_save,
+            identities::identities_save_smtp,
+            identities::identities_remove_smtp,
+            identities::identities_verify_smtp,
+            identities::identities_save_primary,
+            identities::identities_suggestions,
+            identities::identities_dismiss_suggestion,
+            identities::identities_delete,
+            identities::identities_set_default,
+            signatures::signatures_list,
+            signatures::signatures_save,
+            signatures::signatures_delete,
+            signatures::signatures_set_default,
+            signatures::signatures_set_account_default,
+            signatures::signatures_add_image,
+            signatures::signatures_add_image_bytes,
+            signatures::signatures_image_preview,
+            signatures::drafts_apply_signature,
+            templates::templates_list,
+            templates::templates_save,
+            templates::templates_save_from_draft,
+            templates::templates_delete,
+            templates::templates_set_default,
+            templates::templates_set_account_default,
+            templates::templates_image_preview,
+            templates::templates_add_attachments,
+            templates::drafts_apply_template,
+            compose::drafts_delete,
+            compose::outbox_queue_send,
+            compose::outbox_list,
+            compose::outbox_get,
+            compose::outbox_cancel,
+            compose::outbox_delete_failed,
+            compose::outbox_delete,
+            compose::outbox_send_now,
+            compose::outbox_retry_now,
+            compose::outbox_retry_sent_copy,
+            compose::outbox_resolve_unknown,
+            compose::outbox_remove_local_copy,
+            compose::composer_open,
+            compose::composer_focus,
+            compose::composer_set_inline,
+            compose::composer_close,
+            compose::composer_cancel_close,
+            updater::updater_get_state,
+            updater::updater_acknowledge_installed,
+            updater::updater_check,
+            updater::updater_download,
+            updater::updater_cancel,
+            updater::updater_restart,
+            mcp::mcp_get_status,
+            mcp::mcp_set_enabled,
+            mcp::mcp_set_allow_trash,
+            mcp::mcp_client_config,
+            mcp_clients::mcp_agents,
+            mcp_clients::mcp_agent_setup,
+            mcp_clients::mcp_agent_remove,
+            mcp_clients::mcp_diagnose,
+        ])
+        .build(tauri::generate_context!())
+        .expect("failed to build the MailX desktop host");
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        let policy = if autostart::is_login_launch(std::env::args()) {
+            tauri::ActivationPolicy::Accessory
+        } else {
+            tauri::ActivationPolicy::Regular
+        };
+        app.set_activation_policy(policy);
+        app
+    };
+    app.run(|_app, _event| {
+        // Explicit quit bypasses the main-window close preference and waits
+        // for UI persistence and active sending before committing exit.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = &_event
+            && !compose::is_exiting(_app)
+        {
+            api.prevent_exit();
+            // Destroying the last window on purpose (releasing the UI to
+            // background) emits ExitRequested with `code: None`; keep the
+            // Rust core alive instead of quitting the application.
+            if !(code.is_none() && lifecycle::take_expected_window_empty_exit(_app)) {
+                compose::request_quit(_app);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+            window_chrome::focus_main_window(_app);
+        }
+        // Every window is gone and every composer has saved: install a
+        // downloaded update now, and relaunch when the user asked to.
+        if matches!(_event, tauri::RunEvent::Exit) {
+            // Close the local MCP endpoint and remove its discovery file
+            // before an update installer or relaunch takes over.
+            mcp::shutdown(_app);
+            if let Some(logs) = _app.try_state::<diagnostics::Diagnostics>() {
+                logs.shutdown();
+            }
+            updater::on_exit(_app);
+        }
+    });
+}

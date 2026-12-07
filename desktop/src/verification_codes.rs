@@ -24,6 +24,7 @@ use crate::{
 pub(crate) struct VerificationCodes {
     // On Linux clipboard ownership must outlive set_text; keep the native
     // clipboard for the process instead of clearing ownership when it drops.
+    #[cfg(not(target_os = "android"))]
     clipboard: Mutex<Option<arboard::Clipboard>>,
     undo: Mutex<VecDeque<UndoEntry>>,
 }
@@ -92,10 +93,22 @@ pub(crate) fn copy(
 }
 
 pub(crate) fn write_clipboard(app: &AppHandle, code: &str) -> Result<(), AppError> {
-    let state = app.state::<VerificationCodes>();
-    state.write(code)
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        return app
+            .clipboard()
+            .write_text(code.to_owned())
+            .map_err(|_| internal());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let state = app.state::<VerificationCodes>();
+        state.write(code)
+    }
 }
 
+#[cfg(not(target_os = "android"))]
 impl VerificationCodes {
     fn write(&self, code: &str) -> Result<(), AppError> {
         let mut clipboard = self.clipboard.lock().map_err(|_| internal())?;
@@ -107,6 +120,13 @@ impl VerificationCodes {
             .ok_or_else(internal)?
             .set_text(code.to_owned())
             .map_err(|_| internal())
+    }
+}
+
+#[cfg(target_os = "android")]
+impl VerificationCodes {
+    fn write(&self, _code: &str) -> Result<(), AppError> {
+        Ok(())
     }
 }
 

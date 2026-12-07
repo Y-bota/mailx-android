@@ -14,32 +14,46 @@ publish.workspace = true
 cc = "1"
 tauri-build.workspace = true
 
+[lib]
+name = "mailx_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "mailx-desktop"
+path = "src/main.rs"
+
 [dependencies]
 mailx-core.workspace = true
 mailx-mcp-server = { path = "../mcp-server" }
 serde.workspace = true
 dunce = "1.0.5"
-fontdb = "0.24"
 serde_json = "1"
 plist = "1"
-sys-locale = "0.3.2"
-tauri = { workspace = true, features = ["tray-icon", "image-png"] }
+tauri = { workspace = true }
 tauri-plugin-opener = "2"
-percent-encoding = "2"
-uuid = { version = "1", features = ["v4"] }
-tauri-plugin-single-instance = "2"
-tauri-plugin-window-state = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
-rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
-tauri-plugin-updater = "2"
+tauri-plugin-clipboard-manager = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", default-features = false, features = ["time", "sync", "process", "io-util"] }
-arboard = { version = "3.6", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 toml_edit = "0.25.17"
 jsonc-parser = { version = "0.34.0", features = ["cst", "serde", "serde_json"] }
 nondestructive = { version = "0.1.0", default-features = false, features = ["yaml"] }
 base64 = "0.22.1"
+
+# Desktop-only subsystems. The Android build swaps them for the small stubs in
+# `src/platform_mobile/`, so none of these may be pulled in there.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri = { workspace = true, features = ["tray-icon", "image-png"] }
+fontdb = "0.24"
+sys-locale = "0.3.2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-updater = "2"
+rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
+arboard = { version = "3.6", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
