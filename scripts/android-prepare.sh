@@ -3,8 +3,8 @@
 #
 # The desktop host lives in `desktop/`, but the Tauri CLI expects `src-tauri`
 # next to the frontend when it is invoked without `--config`. This script makes
-# a throwaway copy of the host with the Android config installed, leaving the
-# desktop project untouched.
+# a copy of the host as an extra workspace member under a different package
+# name, with the Android config installed, leaving the desktop project intact.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,10 +18,11 @@ tar -C desktop -cf - \
     --exclude=gen \
     --exclude=binaries \
     . | tar -C src-tauri -xf -
+
+# A distinct package name lets both hosts share one workspace.
+sed -i 's/^name = "mailx-desktop"$/name = "mailx-android"/' src-tauri/Cargo.toml
+sed -i 's/^members = \(\[.*\)\]$/members = \1, "src-tauri"]/' Cargo.toml
+
 cp desktop/tauri.android.conf.json src-tauri/tauri.conf.json
-# Standalone workspace: the desktop crate is a member of the repository
-# workspace, but this copy must build (and cache) on its own.
-cp Cargo.lock src-tauri/Cargo.lock
-printf '\n[workspace]\n' >> src-tauri/Cargo.toml
 
 echo "src-tauri prepared from desktop/ with tauri.android.conf.json"

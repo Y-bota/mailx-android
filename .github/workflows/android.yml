@@ -71,8 +71,7 @@ jobs:
         run: bash scripts/android-prepare.sh
 
       - name: Cargo check for Android
-        run: cargo check --target aarch64-linux-android --lib -p mailx-desktop
-        working-directory: src-tauri
+        run: cargo check --target aarch64-linux-android --lib -p mailx-android
 
       - name: Locate Tauri CLI
         run: |
