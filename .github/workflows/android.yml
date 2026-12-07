@@ -34,6 +34,15 @@ jobs:
           key: android-aarch64
           cache-on-failure: true
 
+      # Shared compilation cache: an unchanged crate is downloaded instead of
+      # compiled again, which is most of the wall clock of a clean runner.
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Enable sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
