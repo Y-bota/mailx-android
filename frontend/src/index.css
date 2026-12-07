@@ -877,3 +877,10 @@ html[data-translucent].dark .app-canvas {
   .onboarding-prompt-breathe,
   .onboarding-nav-enter {
     animation: none;}}
+
+/* Android draws its status bar over the app (edge-to-edge). Give the frame the
+   notch and gesture-bar areas back. */
+.app-canvas {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
