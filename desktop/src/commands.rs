@@ -2136,6 +2136,14 @@ pub(crate) async fn settings_pick_download_directory(
 ) -> Result<ApiResult<Option<SettingsSnapshot>>, ()> {
     use crate::attachment_save::usable_directory;
     use tauri_plugin_dialog::DialogExt;
+    // Android has no folder picker and no user-visible download folder; files
+    // are saved through the system share sheet instead.
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &window, &state);
+        return Ok(respond(Err(AppError::new(ErrorCode::Unsupported))));
+    }
+    #[allow(unreachable_code)]
     let result = async {
         authorize(&window, "settings_pick_download_directory")?;
         let current_dir = state
