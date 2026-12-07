@@ -17,8 +17,8 @@ env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx1536m -Dkotlin.daemon.jvm.options=-Xmx512m"
   RUSTFLAGS: "-C debuginfo=0"
   NDK_VERSION: 27.0.12077973
-  ANDROID_HOME: /usr/local/lib/android/sdk
-  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_HOME: /opt/android-sdk
+  ANDROID_SDK_ROOT: /opt/android-sdk
   CMAKE_VERSION: 3.22.1
 
 jobs:
@@ -56,6 +56,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.12
+
+      - name: Put the toolchain on PATH
+        run: |
+          for dir in "$HOME/.bun/bin" "$HOME/.cargo/bin" \
+                     "$ANDROID_HOME/cmdline-tools/latest/bin" \
+                     "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/build-tools/35.0.0"; do
+            echo "$dir" >> "$GITHUB_PATH"
+          done
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
