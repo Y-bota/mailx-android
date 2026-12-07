@@ -154,6 +154,20 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             trackpad::macos::install(app.handle());
+            // Android only shows the notification permission dialog when the app
+            // asks for it, and a denied permission silently drops every new-mail
+            // notification. Ask on the first launch, once the activity is up.
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    use tauri_plugin_notification::NotificationExt;
+                    if let Err(error) = handle.notification().request_permission() {
+                        eprintln!("notification permission request failed: {error}");
+                    }
+                });
+            }
             // A second process has already forwarded actions to the live instance.
             // On a cold start its in-memory copy capability no longer exists.
             #[cfg(windows)]

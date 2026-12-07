@@ -11,7 +11,8 @@ use mailx_core::{AppError, ErrorCode};
 
 /// Folder under the platform's application data location (the parent of Tauri's
 /// `app_data_dir()`: Application Support on macOS, `%APPDATA%` on Windows,
-/// `~/.local/share` on Linux).
+/// `~/.local/share` on Linux). On Android it lives inside the app-private
+/// `files` directory instead; see [`storage_in`].
 pub(crate) const DATA_DIR_NAME: &str = "MailX";
 
 /// Service name of every credential in the system store.
@@ -52,12 +53,38 @@ pub(crate) fn storage(
             data_dir,
         });
     }
+    storage_in(app_data_dir, cfg!(target_os = "android"))
+}
+
+/// Places the product folder for one `app_data_dir()`.
+///
+/// Desktop reports `<base>/<identifier>`: the folder goes next to it, so a later
+/// identifier change moves neither the database nor the passwords.
+///
+/// Android reports the package's own home directory (`/data/user/0/<package>`),
+/// whose parent is the shared, unwritable `/data/user/0`; using it fails with
+/// `EACCES` on every device. The folder goes inside the app-private `files`
+/// directory instead, which the framework guarantees is writable and never
+/// evicted. A path that already ends in `files` is kept as is, so a Tauri
+/// release that starts appending it does not nest `files/files`.
+fn storage_in(app_data_dir: &Path, android: bool) -> Result<Storage, AppError> {
+    if android {
+        let base = if app_data_dir.ends_with("files") {
+            app_data_dir.to_path_buf()
+        } else {
+            app_data_dir.join("files")
+        };
+        return Ok(Storage {
+            data_dir: base.join(DATA_DIR_NAME),
+            secret_service: SECRET_SERVICE.to_owned(),
+        });
+    }
     match app_data_dir.parent() {
         Some(base) if !base.as_os_str().is_empty() => Ok(Storage {
             data_dir: base.join(DATA_DIR_NAME),
             secret_service: SECRET_SERVICE.to_owned(),
         }),
-        _ => Err(unavailable()),
+        _ => Err(AppError::new(ErrorCode::StorageUnavailable)),
     }
 }
 
@@ -86,6 +113,33 @@ mod tests {
             let error = storage(Path::new(path), None).unwrap_err();
             assert_eq!(error.code, ErrorCode::StorageUnavailable, "{path:?}");
         }
+    }
+
+    #[test]
+    fn android_keeps_the_folder_inside_the_app_private_files_directory() {
+        let home = Path::new("/data/user/0/com.mailxapp.mobile");
+        let chosen = storage_in(home, true).unwrap();
+        assert_eq!(
+            chosen.data_dir,
+            Path::new("/data/user/0/com.mailxapp.mobile/files/MailX")
+        );
+        assert_eq!(chosen.secret_service, SECRET_SERVICE);
+    }
+
+    #[test]
+    fn android_does_not_nest_files_when_tauri_already_appends_it() {
+        let already = Path::new("/data/user/0/com.mailxapp.mobile/files");
+        let chosen = storage_in(already, true).unwrap();
+        assert_eq!(
+            chosen.data_dir,
+            Path::new("/data/user/0/com.mailxapp.mobile/files/MailX")
+        );
+    }
+
+    #[test]
+    fn desktop_is_unaffected_by_the_android_placement() {
+        let chosen = storage_in(Path::new("/base/dev.mailx.desktop"), false).unwrap();
+        assert_eq!(chosen.data_dir, Path::new("/base/MailX"));
     }
 
     #[test]
