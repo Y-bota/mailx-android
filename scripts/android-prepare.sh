@@ -17,6 +17,7 @@ tar -C desktop -cf - \
     --exclude=target \
     --exclude=gen \
     --exclude=binaries \
+    --exclude='tauri.android.conf.json' \
     . | tar -C src-tauri -xf -
 
 # A distinct package name lets both hosts share one workspace.

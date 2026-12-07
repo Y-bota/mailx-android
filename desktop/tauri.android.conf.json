@@ -28,7 +28,6 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,
-    "targets": ["apk"],
     "externalBin": [],
     "icon": [
       "icons/32x32.png",
