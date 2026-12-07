@@ -2128,22 +2128,14 @@ pub(crate) async fn settings_update(
 
 /// Opens the native folder picker and stores the selected default download
 /// folder in settings. Returns `None` when the user cancels the dialog.
-#[tauri::command]
-pub(crate) async fn settings_pick_download_directory(
+#[cfg(not(target_os = "android"))]
+async fn pick_download_directory_impl(
     app: tauri::AppHandle,
     window: WebviewWindow,
     state: State<'_, DesktopState>,
 ) -> Result<ApiResult<Option<SettingsSnapshot>>, ()> {
     use crate::attachment_save::usable_directory;
     use tauri_plugin_dialog::DialogExt;
-    // Android has no folder picker and no user-visible download folder; files
-    // are saved through the system share sheet instead.
-    #[cfg(target_os = "android")]
-    {
-        let _ = (&app, &window, &state);
-        return Ok(respond(Err(AppError::new(ErrorCode::Unsupported))));
-    }
-    #[allow(unreachable_code)]
     let result = async {
         authorize(&window, "settings_pick_download_directory")?;
         let current_dir = state
@@ -2201,6 +2193,25 @@ pub(crate) async fn settings_pick_download_directory(
 }
 
 /// Clears the default download folder and restores per-file save prompts.
+/// Android has no folder picker and no user-visible download folder; saved
+/// files go through the system share sheet instead.
+#[tauri::command]
+pub(crate) async fn settings_pick_download_directory(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: State<'_, DesktopState>,
+) -> Result<ApiResult<Option<SettingsSnapshot>>, ()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &window, &state);
+        Ok(respond(Err(AppError::new(ErrorCode::Unsupported))))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        pick_download_directory_impl(app, window, state).await
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn settings_clear_download_directory(
     app: tauri::AppHandle,
