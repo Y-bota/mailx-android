@@ -5,7 +5,8 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { SidebarLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { NAV_DEFAULT, NAV_MAX, NAV_MIN, NAV_RAIL, NAV_SNAP, clampNavWidth } from './nav-width'
+import { androidHost } from '@/lib/host'
+import { NAV_DEFAULT, NAV_MAX, NAV_MIN, NAV_RAIL, NAV_SNAP, NAV_TOUCH, clampNavWidth } from './nav-width'
 
 /** Where the sidebar is headed: its full width, and whether it is folded to the rail. */
 export type NavSize = { width: number; folded: boolean }
@@ -75,12 +76,16 @@ export function NavRail({ folded, label, width, resizing, onResizeStart, onResiz
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) onResizeEnd({ width, folded })
   }
 
+  // A phone opens the sidebar just far enough to read the labels; the stored
+  // width is a desktop preference and would crowd the mail list out.
+  const shown = androidHost ? Math.min(width, NAV_TOUCH) : width
+
   return (
     <nav
       aria-label={label}
       data-slot="nav-rail"
       data-state={folded ? 'collapsed' : 'expanded'}
-      style={{ width: (folded ? NAV_RAIL : width) + 8 }}
+      style={{ width: (folded ? NAV_RAIL : shown) + 8 }}
       className={cn(
         'relative shrink-0 text-sidebar-foreground transition-[width] duration-200 ease-linear motion-reduce:transition-none',
         resizing && 'transition-none',
@@ -88,7 +93,7 @@ export function NavRail({ folded, label, width, resizing, onResizeStart, onResiz
       )}
     >
       {/* When folded, span the 8px right gutter too so rail icons sit optically centered between the window edge and the island (the 8px handle still stays clear of the 32px buttons). */}
-      <div style={{ width: folded ? NAV_RAIL + 8 : width }} className="flex h-full flex-col overflow-hidden">
+      <div style={{ width: folded ? NAV_RAIL + 8 : shown }} className="flex h-full flex-col overflow-hidden">
         {folded ? rail : children}
       </div>
       <div

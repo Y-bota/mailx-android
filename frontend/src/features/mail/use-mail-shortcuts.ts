@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { androidHost } from '@/lib/host'
 import { matchShortcut, type SingleKeyShortcutId } from './shortcuts'
 
 /**
@@ -12,7 +13,9 @@ export function useMailShortcuts(enabled: boolean, run: (id: SingleKeyShortcutId
     latest.current = run
   })
   useEffect(() => {
-    if (!enabled) return
+    // A phone has no keyboard: single-key shortcuts would only fire from a
+    // soft keyboard and steal characters from text fields.
+    if (!enabled || androidHost) return
     const onKeyDown = (event: KeyboardEvent) => {
       const id = matchShortcut(event)
       if (id && latest.current(id)) event.preventDefault()

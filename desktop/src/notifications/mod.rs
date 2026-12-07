@@ -350,7 +350,15 @@ fn present(
     if let Some(sound) = system_sound {
         builder = builder.sound(sound);
     }
-    builder.show().is_ok()
+    match builder.show() {
+        Ok(()) => true,
+        Err(error) => {
+            // The page only sees a notification that never arrived, so the
+            // reason has to survive somewhere a phone can read it.
+            println!("MailX notification rejected: {error}");
+            false
+        }
+    }
 }
 
 /// What the ordinary Windows toasts of this launch open, by the opaque token

@@ -16,6 +16,7 @@ import {
   SidebarProvider,
 } from '@/components/ui/sidebar'
 import type { MailxClient } from '@/lib/mailx-client'
+import { androidHost } from '@/lib/host'
 import { SecurityPane } from './security-pane'
 import { AiPane } from './ai-pane'
 import { TranslationPane } from './translation-pane'
@@ -136,7 +137,7 @@ export function SettingsDialog({ client, target, onClose, onReplayOnboarding }: 
                   <SidebarGroup key={group.id} className="w-auto shrink-0 py-2 md:w-full md:px-2.5 md:pt-2.5 md:pb-1" data-testid={`settings-nav-group-${group.id}`}>
                     {/* The strip in narrow windows has no room for headings. */}
                     <SidebarGroupLabel className="hidden md:flex">{group.heading}</SidebarGroupLabel>
-                    <NavMenu items={group.items} section={section} onSelect={setSection} />
+                    <NavMenu items={androidHost ? group.items.filter((item) => item.id !== 'shortcuts') : group.items} section={section} onSelect={setSection} />
                   </SidebarGroup>
                 ))}
               </div>
