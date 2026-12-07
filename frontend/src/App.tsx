@@ -34,6 +34,8 @@ import {
 import { composerScheduledAt, windowRole } from '@/lib/composer-window'
 import { createMockClient, seedPreviewOutbox } from '@/lib/mock-client'
 import { mockBackend, mockSeed, webBackend } from '@/lib/dev-mock'
+import { androidHost } from '@/lib/host'
+import { listen } from '@tauri-apps/api/event'
 import { createQueryClient } from '@/lib/query-client'
 import { resetSettingsCache } from '@/lib/settings-cache'
 import { preloadMailBodyEditor } from '@/features/composer/mail-body-editor-loader'
@@ -196,7 +198,7 @@ function AuthenticatedWorkbench({
                 </div>
               </UpdaterProvider>
             </div>
-            {webBackend && <WebComposerModalOverlay />}
+            {(webBackend || androidHost) && <WebComposerModalOverlay />}
           </TooltipProvider>
         </TitleBarSlotsProvider>
       </LifecycleProvider>
@@ -217,6 +219,22 @@ function WebComposerModalOverlay() {
     }
     setModalState(next)
   }), [])
+
+  // The Android host cannot open a second window, so `composer_open` asks the
+  // main page to show the composer inline instead.
+  useEffect(() => {
+    if (!androidHost) return
+    const pending = listen<{ draftId: string; fresh?: boolean; scheduledAt?: string | null }>(
+      'mailx://open-composer',
+      (event) => {
+        const { draftId, fresh, scheduledAt } = event.payload
+        setWebComposerState({ draftId, fresh: Boolean(fresh), scheduledAt: scheduledAt ?? null })
+      },
+    )
+    return () => {
+      void pending.then((stop) => stop())
+    }
+  }, [])
 
   useEffect(() => {
     if (!modalState) return
