@@ -17,13 +17,13 @@ env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx1536m -Dkotlin.daemon.jvm.options=-Xmx512m"
   RUSTFLAGS: "-C debuginfo=0"
   NDK_VERSION: 27.0.12077973
-  ANDROID_HOME: /opt/android-sdk
-  ANDROID_SDK_ROOT: /opt/android-sdk
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   CMAKE_VERSION: 3.22.1
 
 jobs:
   apk:
-    runs-on: [self-hosted, linux, x64, android]
+    runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
