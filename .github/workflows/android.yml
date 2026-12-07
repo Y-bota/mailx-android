@@ -99,8 +99,23 @@ jobs:
           grep -q '^ndk.dir=' "$props" || echo "ndk.dir=$NDK_HOME" >> "$props"
           cat "$props"
 
-      - name: Tauri android build (debug APK)
-        run: node "$TAURI_CLI" android build --apk --debug
+      - name: Generate signing key
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/mailx.keystore" \
+            -alias mailx -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass mailxmailx -keypass mailxmailx \
+            -dname "CN=MailX Android, O=MailX, C=CN" > /dev/null
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/mailx.keystore
+          storePassword=mailxmailx
+          keyAlias=mailx
+          keyPassword=mailxmailx
+          EOF
+          cat src-tauri/gen/android/keystore.properties
+
+      - name: Tauri android build (release APK, arm64)
+        run: node "$TAURI_CLI" android build --apk --target aarch64
 
       - name: Collect APK
         if: always()
