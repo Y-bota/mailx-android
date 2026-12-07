@@ -19,5 +19,9 @@ tar -C desktop -cf - \
     --exclude=binaries \
     . | tar -C src-tauri -xf -
 cp desktop/tauri.android.conf.json src-tauri/tauri.conf.json
+# Standalone workspace: the desktop crate is a member of the repository
+# workspace, but this copy must build (and cache) on its own.
+cp Cargo.lock src-tauri/Cargo.lock
+printf '\n[workspace]\n' >> src-tauri/Cargo.toml
 
 echo "src-tauri prepared from desktop/ with tauri.android.conf.json"
