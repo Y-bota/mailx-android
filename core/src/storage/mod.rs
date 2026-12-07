@@ -97,25 +97,43 @@ impl Storage {
     }
 
     pub fn open(directory: &Path) -> Result<Self, AppError> {
-        std::fs::create_dir_all(directory)
-            .map_err(|_| AppError::new(ErrorCode::StorageUnavailable))?;
+        std::fs::create_dir_all(directory).map_err(|error| {
+            AppError {
+                code: ErrorCode::StorageUnavailable,
+                message: format!("create {}: {error}", directory.display()),
+                field: None,
+                affected_count: None,
+            }
+        })?;
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(directory.join("mailx.lock"))
-            .map_err(|_| AppError::new(ErrorCode::StorageUnavailable))?;
+            .map_err(|error| {
+                AppError {
+                    code: ErrorCode::StorageUnavailable,
+                    message: format!("lock file: {error}"),
+                    field: None,
+                    affected_count: None,
+                }
+            })?;
         FileExt::try_lock_exclusive(&lock).map_err(|error| {
             // Contention is EWOULDBLOCK on Unix but ERROR_LOCK_VIOLATION on
             // Windows, which has no matching ErrorKind; compare the OS code.
             let contended = error.raw_os_error().is_some()
                 && error.raw_os_error() == fs2::lock_contended_error().raw_os_error();
-            AppError::new(if contended {
-                ErrorCode::AlreadyOpen
+            if contended {
+                AppError::new(ErrorCode::AlreadyOpen)
             } else {
-                ErrorCode::StorageUnavailable
-            })
+                AppError {
+                    code: ErrorCode::StorageUnavailable,
+                    message: format!("lock: {error}"),
+                    field: None,
+                    affected_count: None,
+                }
+            }
         })?;
         let mut db = Connection::open(directory.join("mailx.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(5))?;

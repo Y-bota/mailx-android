@@ -195,6 +195,9 @@ function StartupFailureScreen({ status, retrying, onRetry }: { status: Extract<S
         <ErrorNotice layout="centered" message={errorText(status.error)} detail={t('common:initializationRetryHint')}
           actionLabel={retrying ? t('common:retrying') : t('common:retryInitialization')}
           onAction={status.canRetry ? onRetry : undefined} actionDisabled={retrying} />
+        <p className="mx-auto mt-3 max-w-md text-center text-xs text-muted-foreground break-words select-text">
+          {status.error.message}
+        </p>
       </CardContent>
     </StartupShell>
   )

@@ -234,8 +234,15 @@ impl std::fmt::Display for AppError {
 }
 impl std::error::Error for AppError {}
 impl From<rusqlite::Error> for AppError {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::new(ErrorCode::StorageUnavailable)
+    fn from(error: rusqlite::Error) -> Self {
+        // SQLite diagnostics never contain user content; without the text a
+        // failed database open on a new platform is undebuggable.
+        Self {
+            code: ErrorCode::StorageUnavailable,
+            message: format!("sqlite: {error}"),
+            field: None,
+            affected_count: None,
+        }
     }
 }
 impl From<crate::secrets::SecretStoreError> for AppError {

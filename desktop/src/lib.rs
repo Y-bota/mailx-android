@@ -165,7 +165,14 @@ pub fn run() {
             let storage = app
                 .path()
                 .app_data_dir()
-                .map_err(|_| mailx_core::AppError::new(mailx_core::ErrorCode::StorageUnavailable))
+                .map_err(|error| {
+                    mailx_core::AppError {
+                        code: mailx_core::ErrorCode::StorageUnavailable,
+                        message: format!("application data directory unavailable: {error}"),
+                        field: None,
+                        affected_count: None,
+                    }
+                })
                 .and_then(|dir| {
                     storage_location::storage(
                         &dir,
