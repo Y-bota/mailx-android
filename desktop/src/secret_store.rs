@@ -42,6 +42,7 @@ pub(crate) struct SystemSecretStore {
     service: String,
 }
 
+#[cfg(not(target_os = "android"))]
 impl SystemSecretStore {
     pub(crate) fn new(service: String) -> Self {
         Self { service }
@@ -112,8 +113,8 @@ mod android_store {
     static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
     /// Called once during setup, before the state is built.
-    pub(crate) fn configure(data_dir: &str) {
-        let _ = DIRECTORY.set(PathBuf::from(data_dir));
+    pub(crate) fn configure(data_dir: &std::path::Path) {
+        let _ = DIRECTORY.set(data_dir.to_path_buf());
     }
 
     pub(crate) struct FileSecretStore {
@@ -203,7 +204,7 @@ mod android_store {
 pub(crate) use android_store::{configure as configure_android_store, system_store};
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn configure_android_store(_data_dir: &str) {}
+pub(crate) fn configure_android_store(_data_dir: &std::path::Path) {}
 
 #[cfg(test)]
 mod tests {

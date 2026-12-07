@@ -87,14 +87,14 @@ pub(crate) fn focus_existing_main_window<R: Runtime>(app: &AppHandle<R>) -> bool
 /// The activity is always in front while Android lets this process run.
 pub(crate) fn focus_main_window(_app: &AppHandle) {}
 
-pub(crate) fn chrome(window: &WebviewWindow) -> WindowChrome {
+pub(crate) fn chrome(_window: &WebviewWindow) -> WindowChrome {
     WindowChrome {
         platform: Platform::Mobile,
         leading: Vec::new(),
         trailing: Vec::new(),
         state: WindowState {
             maximized: false,
-            fullscreen: window.is_fullscreen().unwrap_or(false),
+            fullscreen: false,
             focused: true,
         },
         translucent: false,
@@ -112,9 +112,9 @@ pub(crate) fn set_theme(window: &WebviewWindow, theme: WindowTheme) -> tauri::Re
 pub(crate) fn perform(window: &WebviewWindow, action: WindowAction) -> tauri::Result<()> {
     match action {
         WindowAction::Close => window.close(),
-        WindowAction::ToggleFullscreen => window.set_fullscreen(!window.is_fullscreen()?),
-        // No window controls and no drag regions on a phone.
-        WindowAction::Minimize
+        // No window controls, fullscreen gestures or drag regions on a phone.
+        WindowAction::ToggleFullscreen
+        | WindowAction::Minimize
         | WindowAction::ToggleMaximize
         | WindowAction::StartDragging
         | WindowAction::TitleBarDoubleClick => Ok(()),

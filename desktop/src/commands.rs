@@ -648,9 +648,7 @@ pub(crate) async fn local_import(
     let result = async {
         let args = args?;
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .add_filter("Mail files", &["eml", "mbox", "mboxrd", "mbx"])
             .pick_files(move |paths| {
                 let _ = reply.send(paths);
@@ -728,9 +726,7 @@ pub(crate) async fn local_export_message(
             Err(error) => return Err(error),
         };
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_file_name(save_dialog_name(&name))
             .set_can_create_directories(true)
             .save_file(move |path| {
@@ -774,9 +770,7 @@ pub(crate) async fn local_export_folder(
             Err(error) => return Err(error),
         };
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        app.dialog()
-            .file()
-            .set_parent(&window)
+        crate::dialog::file_dialog(&app, &window)
             .set_file_name(save_dialog_name(&name))
             .set_can_create_directories(true)
             .save_file(move |path| {
@@ -1309,10 +1303,7 @@ pub(crate) async fn attachments_save(
         // blocking pool. A dropped sender (the dialog could not open) reads as
         // "cancelled".
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let mut dialog = crate::dialog::file_dialog(&app, &window)
             .set_file_name(&name)
             .set_can_create_directories(true);
         if let Some(dir) = usable_dir {
@@ -2161,10 +2152,7 @@ pub(crate) async fn settings_pick_download_directory(
                 .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_dir()))
         });
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let mut dialog = crate::dialog::file_dialog(&app, &window)
             .set_can_create_directories(true);
         if let Some(dir) = initial_dir {
             dialog = dialog.set_directory(dir);

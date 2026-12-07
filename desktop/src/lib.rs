@@ -7,6 +7,7 @@ mod compose;
 mod compose_assist;
 mod compose_files;
 mod diagnostics;
+mod dialog;
 mod eventkit;
 mod fonts;
 mod identities;

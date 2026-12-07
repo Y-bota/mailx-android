@@ -285,9 +285,7 @@ async fn save_ics_with_dialog(
         mailx_core::ActionItemKind::Task => "task.ics",
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .set_parent(window)
+    crate::dialog::file_dialog(&app, &window)
         .set_file_name(default_name)
         .add_filter("iCalendar", &["ics"])
         .save_file(move |picked| {

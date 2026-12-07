@@ -767,6 +767,7 @@ pub(crate) async fn composer_focus(
         let Some(existing) = app.get_webview_window(&composer_label(&id)) else {
             return Ok(false);
         };
+        #[cfg(not(target_os = "android"))]
         let _ = existing.unminimize();
         let _ = existing.show();
         existing
@@ -952,6 +953,7 @@ fn open_composer(
 ) -> tauri::Result<()> {
     let label = composer_label(draft_id);
     if let Some(existing) = app.get_webview_window(&label) {
+        #[cfg(not(target_os = "android"))]
         let _ = existing.unminimize();
         let _ = existing.show();
         return existing.set_focus();
