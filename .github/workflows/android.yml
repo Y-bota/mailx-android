@@ -114,8 +114,20 @@ jobs:
           EOF
           cat src-tauri/gen/android/keystore.properties
 
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Maven Central rate-limits shared runner IPs (HTTP 429); retry the
+      # assemble instead of failing the whole run.
       - name: Tauri android build (release APK, arm64)
-        run: node "$TAURI_CLI" android build --apk --target aarch64
+        run: |
+          for attempt in 1 2 3; do
+            if node "$TAURI_CLI" android build --apk --target aarch64; then
+              exit 0
+            fi
+            echo "attempt $attempt failed; retrying in 60s"
+            sleep 60
+          done
+          exit 1
 
       - name: Collect APK
         if: always()
