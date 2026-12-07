@@ -41,6 +41,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
+#[cfg(not(target_os = "android"))]
 use tokio_native_tls::native_tls;
 use tokio_rustls::TlsConnector;
 
@@ -482,6 +483,7 @@ where
 
 /// The platform connector. `pinned` skips the library's own verification;
 /// the caller must then compare the peer certificate with the pin itself.
+#[cfg(not(target_os = "android"))]
 fn platform_tls_connector(pinned: bool) -> Result<tokio_native_tls::TlsConnector, NetError> {
     type Slot = OnceLock<Result<native_tls::TlsConnector, &'static str>>;
     static VERIFIED: Slot = OnceLock::new();
@@ -503,6 +505,7 @@ fn platform_tls_connector(pinned: bool) -> Result<tokio_native_tls::TlsConnector
 /// The platform library cannot report which certificate it refused, so an
 /// unpinned failure stays a plain TLS error. With a pin, only the exact
 /// trusted certificate is accepted.
+#[cfg(not(target_os = "android"))]
 async fn platform_handshake(
     stream: BoxedStream,
     host: &str,
@@ -533,6 +536,18 @@ async fn platform_handshake(
         }
     }
     Ok(Box::new(stream))
+}
+
+/// Android has no platform TLS library to fall back to; rustls handles every
+/// connection there, so a server that only spoke to the platform stack reports
+/// a plain TLS failure instead.
+#[cfg(target_os = "android")]
+async fn platform_handshake(
+    _stream: BoxedStream,
+    _host: &str,
+    _pin: Option<CertificatePin>,
+) -> Result<BoxedStream, NetError> {
+    Err(NetError::Tls("platform TLS unavailable".into()))
 }
 
 /// Runs a TLS handshake for `host` over an established stream.
