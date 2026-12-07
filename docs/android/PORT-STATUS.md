@@ -191,9 +191,13 @@ Android Keystore（JNI）或 `tauri-plugin-stronghold`。
 4. Maven Central 会 429 → 打包步骤做了 3 次重试。
 5. Tauri 打出来的 release APK 是 **unsigned**，即使写了 `keystore.properties` → 用 `apksigner` 补签（已加 Sign APK 步骤）。
 
+**自建机实测结论（2026-12-07 16:50）**：4G / 2 核跑 release 打包时进程被杀（OOM），
+runner 掉线，任务失败。GitHub 托管的 4 核 / 16G 机器能稳定跑完（约 25 分钟）。
+流水线已切回 `runs-on: ubuntu-latest`。要用自建机至少需要 8G 内存，或者只做增量（首次在别处编好再把 target 拷过去）。
+
 自建机信息：
 
-- `<user>@<server-ip>:22`，密钥见本机保管
+- `<user>@<server-ip>:22`（密钥自己保管）
 - Runner 目录 `~/actions-runner`，服务名 `actions.runner.Y-bota-mailx-android.mailx-android.service`
 - SDK 在 `/opt/android-sdk`，2 核 / 4G 内存 / 60G 空闲，load 编译时约 6
 - 不想要了：`sudo ./svc.sh stop && sudo ./svc.sh uninstall`，再在仓库 Settings → Actions → Runners 删掉
